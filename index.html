@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f4e79">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Time sheets</title>
+<style>
+  :root{
+    --bg:#f3f5f8; --card:#fff; --ink:#1b2430; --muted:#64708a; --line:#dde2ea;
+    --brand:#1f4e79; --brand-ink:#fff; --ok:#1b7f4b; --err:#b3261e; --soft:#e8f0f8;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#10161e; --card:#18212c; --ink:#e8edf4; --muted:#93a0b5; --line:#2a3646;
+           --brand:#5b9bd5; --brand-ink:#0b1420; --ok:#5fd08f; --err:#ff8a80; --soft:#1e2c3d; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  header{background:var(--brand);color:var(--brand-ink);padding:14px 16px;display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:5}
+  header h1{font-size:1.15rem;margin:0;flex:1}
+  header button{background:transparent;border:1px solid currentColor;color:inherit;border-radius:10px;padding:8px 12px;font-size:.95rem}
+  main{max-width:900px;margin:0 auto;padding:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:14px}
+  .filters{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .filters .full{grid-column:1/-1}
+  label{display:block;font-size:.85rem;color:var(--muted);margin-bottom:4px}
+  input,select{width:100%;padding:11px 12px;font-size:1rem;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+  .btn{background:var(--brand);color:var(--brand-ink);border:0;border-radius:12px;padding:13px 18px;font-size:1.05rem;font-weight:600;width:100%}
+  .btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+  .total{display:flex;justify-content:space-between;align-items:baseline;gap:10px;background:var(--soft);border-radius:12px;padding:12px 14px;margin-bottom:14px}
+  .total strong{font-size:1.4rem}
+  .total span{color:var(--muted);font-size:.9rem}
+  table{width:100%;border-collapse:collapse}
+  th,td{text-align:left;padding:10px 6px;border-bottom:1px solid var(--line);font-size:.95rem}
+  th{font-size:.8rem;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
+  td.num,th.num{text-align:right;white-space:nowrap}
+  tbody tr{cursor:pointer}
+  tbody tr:active{background:var(--soft)}
+  .empty{color:var(--muted);text-align:center;padding:22px 0}
+  #status{font-size:.9rem;margin:0 0 12px;min-height:1.2em}
+  #status.err{color:var(--err)} #status.ok{color:var(--ok)}
+  dialog{border:0;border-radius:16px;padding:0;width:min(92vw,440px);background:var(--card);color:var(--ink)}
+  dialog::backdrop{background:rgba(0,0,0,.45)}
+  dialog form{padding:18px;display:grid;gap:12px}
+  dialog h2{margin:0;font-size:1.15rem}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .preview{background:var(--soft);border-radius:10px;padding:10px 12px;font-size:.95rem}
+  .fab{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));width:auto;padding:14px 22px;border-radius:999px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+  .hint{color:var(--muted);font-size:.85rem}
+  main{padding-bottom:90px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Time sheets</h1>
+  <button id="btnRefresh" type="button">Aggiorna</button>
+  <button id="btnSettings" type="button">Impostazioni</button>
+</header>
+
+<main>
+  <p id="status" role="status"></p>
+
+  <section class="card">
+    <div class="filters">
+      <div class="full"><label for="q">Cerca</label><input id="q" type="search" placeholder="Cerca per tipo, data, orario…"></div>
+      <div><label for="fFrom">Dal giorno</label><input id="fFrom" type="date"></div>
+      <div><label for="fTo">Al giorno</label><input id="fTo" type="date"></div>
+      <div class="full"><label for="fTipo">Tipo</label><select id="fTipo"><option value="">Tutti i tipi</option></select></div>
+      <div class="full"><button id="btnClear" class="btn ghost" type="button">Azzera filtri</button></div>
+    </div>
+  </section>
+
+  <div class="total">
+    <span>Totale ore (righe mostrate)<br><small id="count"></small></span>
+    <strong id="totalHours">0:00</strong>
+  </div>
+
+  <section class="card" style="padding:6px 10px">
+    <table>
+      <thead><tr><th>Data</th><th>Tipo</th><th>Dal</th><th>Al</th><th class="num">Totale</th></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+    <div id="empty" class="empty" hidden>Nessuna riga da mostrare.</div>
+  </section>
+  <p class="hint">Tocca una riga per modificarla.</p>
+</main>
+
+<button id="btnAdd" class="btn fab" type="button">+ Nuova riga</button>
+
+<!-- Modulo riga -->
+<dialog id="dlgRow">
+  <form id="formRow" method="dialog">
+    <h2 id="rowTitle">Nuova riga</h2>
+    <div><label for="iData">Data</label><input id="iData" type="date" required></div>
+    <div><label for="iTipo">Tipo</label><input id="iTipo" list="tipi" required autocomplete="off"><datalist id="tipi"></datalist></div>
+    <div class="row2">
+      <div><label for="iDal">Dal</label><input id="iDal" type="time" required></div>
+      <div><label for="iAl">Al</label><input id="iAl" type="time" required></div>
+    </div>
+    <div class="preview">Totale ore: <strong id="prev">–</strong></div>
+    <button class="btn" id="btnSave" type="submit">Salva</button>
+    <button class="btn ghost" id="btnCancel" type="button">Annulla</button>
+  </form>
+</dialog>
+
+<!-- Impostazioni -->
+<dialog id="dlgSet">
+  <form id="formSet" method="dialog">
+    <h2>Impostazioni</h2>
+    <div><label for="sUrl">Indirizzo dello script (termina con /exec)</label><input id="sUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec"></div>
+    <div><label for="sKey">Parola d'accesso (la stessa dello script)</label><input id="sKey" type="password" autocomplete="off"></div>
+    <button class="btn" type="submit">Salva e aggiorna</button>
+    <button class="btn ghost" id="btnSetCancel" type="button">Chiudi</button>
+  </form>
+</dialog>
+
+<script>
+/* ====== PREIMPOSTAZIONI (facoltative) ======
+   Puoi incollare qui l'indirizzo dello script, così non lo devi inserire dal telefono.
+   La parola d'accesso è meglio inserirla dalle Impostazioni. */
+const DEFAULT_URL = "https://script.google.com/macros/s/AKfycbz4HGhSja3Zo9vg22rsF-lZyu5-9IT4OHP-qOjjB-N8RwUIIg89IUnUHXv0QLCf_Z7OoA/exec";
+
+const $ = id => document.getElementById(id);
+let cfg = { url: DEFAULT_URL, key: "" };
+let rows = [];
+let editingRow = null;
+
+/* ---------- memoria locale (con protezione se non disponibile) ---------- */
+function loadCfg(){
+  try{
+    const s = JSON.parse(localStorage.getItem("timesheets_cfg") || "{}");
+    if (s.url) cfg.url = s.url;
+    if (s.key) cfg.key = s.key;
+  }catch(e){}
+}
+function saveCfg(){ try{ localStorage.setItem("timesheets_cfg", JSON.stringify(cfg)); }catch(e){} }
+
+/* ---------- utilità data / ora ---------- */
+const pad = n => String(n).padStart(2,"0");
+function parseDate(s){
+  s = String(s||"");
+  let m = s.match(/(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return {y:+m[1], m:+m[2], d:+m[3]};
+  m = s.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/);
+  if (m){ let y=+m[3]; if (y<100) y+=2000; return {y, m:+m[2], d:+m[1]}; }
+  return null;
+}
+const dateKey = p => p ? p.y*10000 + p.m*100 + p.d : 0;
+const toISO = p => p ? `${p.y}-${pad(p.m)}-${pad(p.d)}` : "";
+const toIT  = p => p ? `${pad(p.d)}/${pad(p.m)}/${p.y}` : "";
+function parseTime(s){
+  const m = String(s||"").match(/(\d{1,2})[:.](\d{2})/);
+  return m ? (+m[1])*60 + (+m[2]) : null;
+}
+const fmtTime = min => min==null ? "" : `${pad(Math.floor(min/60))}:${pad(min%60)}`;
+function fmtDur(min){
+  const h = Math.floor(min/60), m = Math.round(min%60);
+  return `${h}:${pad(m)}`;
+}
+function diffMin(dal, al){
+  if (dal==null || al==null) return null;
+  let d = al - dal;
+  if (d < 0) d += 1440;        // turno che passa la mezzanotte
+  return d;
+}
+/* minuti della riga: si usa il valore del foglio; se manca, si calcola da "dal" e "al" */
+function rowMinutes(r){
+  const t = String(r.totale||"").trim();
+  if (t){
+    if (t.includes(":")){ const m = parseTime(t); if (m!=null) return m; }
+    else { const n = parseFloat(t.replace(",", ".")); if (!isNaN(n)) return Math.round(n*60); }
+  }
+  const d = diffMin(parseTime(r.dal), parseTime(r.al));
+  return d==null ? 0 : d;
+}
+
+/* ---------- comunicazione con lo script ---------- */
+function setStatus(msg, kind){
+  const el = $("status"); el.textContent = msg || ""; el.className = kind || "";
+}
+async function callApi(payload){
+  if (!cfg.url){ throw new Error("Imposta prima l'indirizzo dello script (pulsante Impostazioni)."); }
+  let res;
+  if (payload.action === "list"){
+    const qs = new URLSearchParams({action:"list", key: cfg.key});
+    res = await fetch(cfg.url + (cfg.url.includes("?")?"&":"?") + qs.toString());
+  } else {
+    res = await fetch(cfg.url, {
+      method: "POST",
+      headers: {"Content-Type": "text/plain;charset=utf-8"},
+      body: JSON.stringify(Object.assign({key: cfg.key}, payload))
+    });
+  }
+  if (!res.ok) throw new Error("Errore di rete (" + res.status + ").");
+  let data;
+  try{ data = await res.json(); }
+  catch(e){ throw new Error("Risposta non valida: controlla che lo script sia pubblicato per «Chiunque»."); }
+  if (!data.ok) throw new Error(data.error || "Errore sconosciuto.");
+  return data;
+}
+
+async function refresh(){
+  setStatus("Caricamento…");
+  try{
+    const data = await callApi({action:"list"});
+    rows = data.rows || [];
+    setStatus("Dati aggiornati: " + rows.length + " righe.", "ok");
+    fillTipi(); render();
+  }catch(e){
+    setStatus(e.message, "err");
+  }
+}
+
+/* ---------- visualizzazione ---------- */
+function fillTipi(){
+  const tipi = [...new Set(rows.map(r => String(r.tipo||"").trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"it"));
+  const sel = $("fTipo"), cur = sel.value;
+  sel.replaceChildren(new Option("Tutti i tipi",""));
+  tipi.forEach(t => sel.add(new Option(t,t)));
+  sel.value = tipi.includes(cur) ? cur : "";
+  const dl = $("tipi"); dl.replaceChildren();
+  tipi.forEach(t => { const o = document.createElement("option"); o.value = t; dl.appendChild(o); });
+}
+
+function filtered(){
+  const q = $("q").value.trim().toLowerCase();
+  const from = parseDate($("fFrom").value), to = parseDate($("fTo").value);
+  const tipo = $("fTipo").value;
+  return rows.filter(r => {
+    const k = dateKey(parseDate(r.data));
+    if (from && k < dateKey(from)) return false;
+    if (to && k > dateKey(to)) return false;
+    if (tipo && String(r.tipo||"").trim() !== tipo) return false;
+    if (q){
+      const hay = [r.data,r.tipo,r.dal,r.al,r.totale].join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }).sort((a,b) => dateKey(parseDate(b.data)) - dateKey(parseDate(a.data)) || b.row - a.row);
+}
+
+function render(){
+  const list = filtered();
+  const tb = $("tbody"); tb.replaceChildren();
+  let tot = 0;
+  list.forEach(r => {
+    tot += rowMinutes(r);
+    const tr = document.createElement("tr");
+    [r.data, r.tipo, r.dal, r.al].forEach(v => { const td = document.createElement("td"); td.textContent = v||""; tr.appendChild(td); });
+    const td = document.createElement("td"); td.className = "num"; td.textContent = r.totale||""; tr.appendChild(td);
+    tr.addEventListener("click", () => openRow(r));
+    tb.appendChild(tr);
+  });
+  $("empty").hidden = list.length > 0;
+  $("totalHours").textContent = fmtDur(tot);
+  $("count").textContent = list.length + (list.length===1 ? " riga" : " righe");
+}
+
+/* ---------- modulo riga ---------- */
+function updatePreview(){
+  const d = diffMin(parseTime($("iDal").value), parseTime($("iAl").value));
+  $("prev").textContent = d==null ? "–" : fmtDur(d);
+}
+function openRow(r){
+  editingRow = r ? r.row : null;
+  $("rowTitle").textContent = r ? "Modifica riga" : "Nuova riga";
+  const p = r ? parseDate(r.data) : null;
+  const now = new Date();
+  $("iData").value = p ? toISO(p) : toISO({y:now.getFullYear(), m:now.getMonth()+1, d:now.getDate()});
+  $("iTipo").value = r ? (r.tipo||"") : "";
+  $("iDal").value = r ? fmtTime(parseTime(r.dal)) : "";
+  $("iAl").value  = r ? fmtTime(parseTime(r.al))  : "";
+  updatePreview();
+  $("dlgRow").showModal();
+}
+async function saveRow(ev){
+  ev.preventDefault();
+  const p = parseDate($("iData").value);
+  const payload = {
+    action: editingRow ? "update" : "add",
+    row: editingRow,
+    data: toIT(p),
+    tipo: $("iTipo").value.trim(),
+    dal: $("iDal").value,
+    al: $("iAl").value
+  };
+  const btn = $("btnSave"); btn.disabled = true; btn.textContent = "Salvataggio…";
+  try{
+    await callApi(payload);
+    $("dlgRow").close();
+    setStatus("Riga salvata.", "ok");
+    await refresh();
+  }catch(e){
+    alert(e.message);
+  }finally{
+    btn.disabled = false; btn.textContent = "Salva";
+  }
+}
+
+/* ---------- eventi ---------- */
+["q","fFrom","fTo","fTipo"].forEach(id => $(id).addEventListener("input", render));
+$("btnClear").addEventListener("click", () => { $("q").value=""; $("fFrom").value=""; $("fTo").value=""; $("fTipo").value=""; render(); });
+$("btnRefresh").addEventListener("click", refresh);
+$("btnAdd").addEventListener("click", () => openRow(null));
+$("btnCancel").addEventListener("click", () => $("dlgRow").close());
+$("formRow").addEventListener("submit", saveRow);
+$("iDal").addEventListener("input", updatePreview);
+$("iAl").addEventListener("input", updatePreview);
+
+$("btnSettings").addEventListener("click", () => {
+  $("sUrl").value = cfg.url; $("sKey").value = cfg.key; $("dlgSet").showModal();
+});
+$("btnSetCancel").addEventListener("click", () => $("dlgSet").close());
+$("formSet").addEventListener("submit", ev => {
+  ev.preventDefault();
+  cfg.url = $("sUrl").value.trim(); cfg.key = $("sKey").value;
+  saveCfg(); $("dlgSet").close(); refresh();
+});
+
+loadCfg();
+if (cfg.url) refresh();
+else { setStatus("Per iniziare apri «Impostazioni» e inserisci l'indirizzo dello script.", "err"); }
+</script>
+</body>
+</html>
